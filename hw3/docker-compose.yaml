@@ -1,0 +1,130 @@
+x-kafka-env: &kafka-env
+  CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+  KAFKA_PROCESS_ROLES: "broker,controller"
+  KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093"
+  KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+  KAFKA_INTER_BROKER_LISTENER_NAME: "INTERNAL"
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT"
+  KAFKA_LISTENERS: "INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:9094"
+  KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+  KAFKA_LOG_DIRS: "/var/lib/kafka/data"
+
+x-app: &app
+  build: .
+  image: ddia-hw3-app
+  stop_grace_period: 30s
+  depends_on:
+    kafka-init:
+      condition: service_completed_successfully
+  volumes:
+    - sink-data:/data
+
+x-app-env: &app-env
+  BOOTSTRAP_SERVERS: kafka-1:9092,kafka-2:9092,kafka-3:9092
+  RUN_ID: ${RUN_ID:-demo}
+  EVENTS_PER_USER: ${EVENTS_PER_USER:-0}
+  GITHUB_LOGIN: ${GITHUB_LOGIN:-}
+
+x-producer-env: &producer-env
+  <<: *app-env
+  KEY_MODE: ${KEY_MODE:-user_id}
+  EVENTS_PER_SECOND: ${EVENTS_PER_SECOND:-10}
+
+x-consumer-env: &consumer-env
+  <<: *app-env
+  PROCESSING_DELAY_MS: ${PROCESSING_DELAY_MS:-25}
+  COMMIT_INTERVAL_MS: ${COMMIT_INTERVAL_MS:-1000}
+
+services:
+  kafka-1:
+    image: apache/kafka:4.0.2
+    ports:
+      - "127.0.0.1:19092:9094"
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: "1"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka-1:9092,EXTERNAL://localhost:19092"
+    volumes:
+      - kafka-1-data:/var/lib/kafka/data
+
+  kafka-2:
+    image: apache/kafka:4.0.2
+    ports:
+      - "127.0.0.1:29092:9094"
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: "2"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka-2:9092,EXTERNAL://localhost:29092"
+    volumes:
+      - kafka-2-data:/var/lib/kafka/data
+
+  kafka-3:
+    image: apache/kafka:4.0.2
+    ports:
+      - "127.0.0.1:39092:9094"
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: "3"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka-3:9092,EXTERNAL://localhost:39092"
+    volumes:
+      - kafka-3-data:/var/lib/kafka/data
+
+  kafka-init:
+    image: apache/kafka:4.0.2
+    depends_on:
+      - kafka-1
+      - kafka-2
+      - kafka-3
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        cd /opt/kafka/bin
+
+        until ./kafka-topics.sh --bootstrap-server kafka-1:9092 \
+          --create --if-not-exists --topic events \
+          --partitions 3 --replication-factor 3 \
+          --config min.insync.replicas=2
+        do
+          echo "Waiting for all three Kafka brokers..."
+          sleep 3
+        done
+
+        ./kafka-topics.sh --bootstrap-server kafka-1:9092 \
+          --create --if-not-exists --topic events.dlt \
+          --partitions 3 --replication-factor 3
+
+  producer-1:
+    <<: *app
+    command: ["producer", "1"]
+    environment: *producer-env
+  producer-2:
+    <<: *app
+    command: ["producer", "2"]
+    environment: *producer-env
+  producer-3:
+    <<: *app
+    command: ["producer", "3"]
+    environment: *producer-env
+  consumer-1:
+    <<: *app
+    command: ["consumer", "1"]
+    environment: *consumer-env
+  consumer-2:
+    <<: *app
+    command: ["consumer", "2"]
+    environment: *consumer-env
+  consumer-3:
+    <<: *app
+    command: ["consumer", "3"]
+    environment: *consumer-env
+  verify:
+    <<: *app
+    command: ["verify"]
+    profiles: ["tools"]
+    environment: *app-env
+volumes:
+  sink-data:
+  kafka-1-data:
+  kafka-2-data:
+  kafka-3-data:
+
