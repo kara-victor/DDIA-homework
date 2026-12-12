@@ -1,0 +1,98 @@
+x-hadoop: &hadoop
+  image: apache/hadoop:3.4.1
+  user: root
+  entrypoint: ["/bin/bash", "/lab/node.sh"]
+  environment:
+    HADOOP_CONF_DIR: /lab/conf
+  volumes:
+    - ./hadoop:/lab:ro
+
+services:
+  namenode:
+    <<: *hadoop
+    command: ["namenode"]
+    ports:
+      - "127.0.0.1:9870:9870"
+    volumes:
+      - ./hadoop:/lab:ro
+      - namenode_data:/hdfs/name
+    healthcheck:
+      test: ["CMD-SHELL", "hdfs dfsadmin -safemode get"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  datanode1:
+    <<: *hadoop
+    hostname: datanode1
+    command: ["datanode"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./hadoop:/lab:ro
+      - datanode1_data:/hdfs/data
+
+  datanode2:
+    <<: *hadoop
+    hostname: datanode2
+    command: ["datanode"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./hadoop:/lab:ro
+      - datanode2_data:/hdfs/data
+
+  datanode3:
+    <<: *hadoop
+    hostname: datanode3
+    command: ["datanode"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./hadoop:/lab:ro
+      - datanode3_data:/hdfs/data
+
+  hdfs-init:
+    <<: *hadoop
+    entrypoint: ["/bin/bash", "/lab/init.sh"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+      datanode1:
+        condition: service_started
+      datanode2:
+        condition: service_started
+      datanode3:
+        condition: service_started
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8.33.6
+    environment:
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-ddia-local-admin}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports:
+      - "127.0.0.1:8123:8123"
+      - "127.0.0.1:9000:9000"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - ./clickhouse/init:/docker-entrypoint-initdb.d:ro
+      - ./clickhouse/queries:/queries:ro
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "/lab/redis.conf"]
+    volumes:
+      - redis_data:/data
+      - ./redis:/lab:ro
+
+volumes:
+  namenode_data:
+  datanode1_data:
+  datanode2_data:
+  datanode3_data:
+  clickhouse_data:
+  redis_data:
